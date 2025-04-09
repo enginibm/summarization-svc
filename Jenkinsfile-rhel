@@ -1,0 +1,462 @@
+pipeline {
+    agent any 
+
+    environment {
+
+      APP_NAME_1='hr-application' 
+      APP_NAME_2='fin-application'
+      APP_VERSION='1.0'
+      APP_CRITICALITY='5'
+      BUSINESS_NAME='IBM'
+      BUSINESS_UNIT='HCA'
+      BUSINESS_PHONE='(33) 0495834843'
+      BUSINESS_EMAIL='me@fr.ibm.com'
+
+      /* Component Variables */
+      //IMAGE_TAG="${BUILD_NUMBER}"
+      IMAGE_TAG="1.0"
+      CHANGE_REQUEST_URL="https://github.ibm.com/concert-bootcamp/summarization-svc/issues/1"
+
+      /* Services Variables */
+      COMPONENT_ENDPOINT='/summarize' 
+      COMPONENT_ENDPOINT_EXPOSURE='public' 
+
+      /* Environment Variables */
+
+      /* CD variables */
+      DEPLOYMENT_REPO_NAME='summarization-svc'
+      DEPLOYMENT_REPO_URL='https://github.ibm.com/concert-bootcamp/summarization-svc.git'
+      DEPLOYMENT_REPO_BRANCH='main'
+      INVENTORY_BUILD="${BUILD_NUMBER}"
+      APP_URL="https://summarization-svc-route-hca-genai-apps.apps.demo-apps.aiops.mop.ibm"
+      K8_PLATFORM="ocp-onpremise"
+      ENV_PLATFORM="onpremise"
+      CLUSTER_ID="apps.demo-apps.aiops.mop.ibm"
+      CLUSTER_REGION="mop"
+      CLUSTER_NAME="demo-apps"
+      CLUSTER_NAMESPACE="hca-genai-apps"
+      RUNTIME_1_NAME="demo-apps.aiops.mop.ibm"
+      CLUSTER_API_SERVER="https://api.demo-apps.aiops.mop.ibm:6443"
+
+      /* Concert Variables */
+      //CONCERT_URL='https://concert-vm.aiops.mop.ibm:12443/core/api/v1'
+      //CONCERT_INSTANCE_ID='0000-0000-0000-0000'
+      //CONCERT_USERNAME='ibmconcert'
+      //CONCERT_PASSWORD='ibmconcert'
+      //CONCERT_ZENAPIKEY="aWJtY29uY2VydDo5NTVhMGU1YS0xZDlkLTQxZTAtODQ2Ni0xYWIwODg3NDVlYjQ="
+
+      /* Utils Variables */
+      CONCERT_TOOLKIT_IMAGE='icr.io/cpopen/ibm-concert-toolkit:latest'
+      CONCERT_TOOLKIT_IMAGE_MACOS='localhost/ibm-concert-toolkit:v1'
+      CONCERT_SPEC_VERSION="1.0.4"
+      SRC_PATH="${WORKSPACE}"
+      DATA_DIR="${WORKSPACE}/data"
+      CONTAINER_COMMAND="podman"
+      ENVSUBST_COMMAND="envsubst"
+      JQ_COMMAND="jq"
+      //OPTIONS="--platform linux/amd64 --rm -u $(id -u):$(id -g)"
+      //OPTIONS="--platform linux/arm64"
+      OPTIONS=""
+
+      /* Work Variables */
+
+      
+    }
+    stages {
+
+        stage('Prepare environment') {
+            steps{
+                script{     
+
+                  env.COMPONENT_NAME="${JOB_NAME}".tokenize("/")[0]
+                  //env.COMPONENT_VERSION="${BUILD_NUMBER}"
+                  env.COMPONENT_VERSION="1.1.0"
+                  env.REPO_NAME="${GIT_URL}".tokenize("/").last()
+                  env.REPO_URL="${GIT_URL}"                                
+                  env.IMAGE_NAME="${ENTERPRISE_DOCKER_BUILD_REPO}/genai-${COMPONENT_NAME}"
+                  env.ACCESS_POINT_NAME="${COMPONENT_NAME}_api"         
+                  env.ENV_TARGET="${CI_ENV_TARGET}" 
+
+                  env.IMAGE_NAME_FULL=sh(
+                      script: "echo \${IMAGE_NAME} | tr '/' '_'",
+                      returnStdout: true
+                  ).trim()
+
+
+                  env.CONCERT_DEF_APP_1_CONFIG_FILE="0.app-${APP_NAME_1}-${APP_VERSION}-config.yaml"
+                  env.CONCERT_DEF_APP_2_CONFIG_FILE="0.app-${APP_NAME_2}-${APP_VERSION}-config.yaml"
+                  env.CONCERT_DEF_BUILD_CONFIG_FILE="0.build-${COMPONENT_NAME}-config.yaml"
+                  env.CONCERT_DEF_DEPLOY_CONFIG_FILE="0.deploy-${COMPONENT_NAME}-config.yaml"
+                  env.CONCERT_DEF_CERTIF_CONFIG_FILE="0.certif-${COMPONENT_NAME}-config.yaml"
+
+                  env.APP_1_FILENAME="1.sbom-concert-application-${APP_NAME_1}-${APP_VERSION}.json"
+                  env.APP_2_FILENAME="1.sbom-concert-application-${APP_NAME_2}-${APP_VERSION}.json"
+                  env.BUILD_FILENAME="2.sbom-concert-build-${COMPONENT_NAME}.json"
+                  env.DEPLOY_FILENAME="3.sbom-concert-deploy-${COMPONENT_NAME}.json"                  
+                  env.CODESCAN_FILENAME="4.sbom-dxgen-codescan-${COMPONENT_NAME}.json"
+                  env.IMAGESCAN_FILENAME="${IMAGE_NAME_FULL}:${IMAGE_TAG}-imagescan-cyclonedx-sbom.json"
+                  env.IMAGESCAN_FILENAME2="5.${IMAGESCAN_FILENAME}"
+                  env.TRIVY_IMG_CVE_FILENAME="6.sbom-trivy-cvescan-${IMAGE_NAME_FULL}.json"
+                  env.CERTIF_FILENAME="7.sbom-concert-certificates-${COMPONENT_NAME}.json"                  
+
+                  withCredentials([usernamePassword(credentialsId: "${CONCERT_CREDENTIALS}", usernameVariable: 'USERNAME', passwordVariable: 'PASSWORD')]) {
+                    env.CONCERT_USERNAME="${USERNAME}"
+                    env.CONCERT_PASSWORD="${PASSWORD}"                   
+                  }
+
+                  if (!fileExists(env.DATA_DIR)) {
+                    sh "mkdir -p ${DATA_DIR}"          
+                    sh "chmod 777 ${DATA_DIR}"
+                  }
+                  else {
+                    sh "rm -f ${DATA_DIR}/*"
+                  }
+
+              }
+            }
+        }     
+
+        stage('Generate Applications SBOM') {
+
+            steps{
+              script{
+
+                  generate_app_1_sbom_values()     
+                  generate_app_2_sbom_values()     
+
+                  /* generate APPs SBOM */
+                  sh '${CONTAINER_COMMAND} run ${OPTIONS} -v ${DATA_DIR}:/toolkit-data ${CONCERT_TOOLKIT_IMAGE} bash -c "app-sbom --app-config /toolkit-data/${CONCERT_DEF_APP_1_CONFIG_FILE}"'     
+                  sh '${CONTAINER_COMMAND} run ${OPTIONS} -v ${DATA_DIR}:/toolkit-data ${CONCERT_TOOLKIT_IMAGE} bash -c "app-sbom --app-config /toolkit-data/${CONCERT_DEF_APP_2_CONFIG_FILE}"'                                
+              }
+          }
+        }
+
+        stage('Generate Code Scan SBOM (DXGen)') {
+
+            steps{
+              script{
+                  
+                  /* generate CodeScan SBOM */
+                  env.CDXGEN_VARS="--project-name ${COMPONENT_NAME} --project-version ${COMPONENT_VERSION} --spec-version 1.5"                  
+                  sh '${CONTAINER_COMMAND} run ${OPTIONS} -v ${SRC_PATH}:/concert-sample -v ${DATA_DIR}:/toolkit-data ${CONCERT_TOOLKIT_IMAGE} bash -c "code-scan --src /concert-sample --output-file ${CODESCAN_FILENAME} --cdxgen-args \\"${CDXGEN_VARS}\\""'
+
+                  /* memorize sbom serial number for Build SBOM */
+                  env.CODESCAN_SERIALNUMBER = sh (
+                      script: "cat \"${DATA_DIR}/${CODESCAN_FILENAME}\" | ${JQ_COMMAND} .serialNumber | tr -d '\"'",
+                      returnStdout: true
+                  ).trim()
+
+                  sh "echo CODESCAN_SERIALNUMBER: ${CODESCAN_SERIALNUMBER}"
+                  
+              }
+          }
+        }
+
+        stage('Generate Image Scan SBOM (Syft)') {
+
+            steps{
+              script{
+
+                  /* generate ImageScan SBOM */
+                  try {
+                    sh '${CONTAINER_COMMAND} run ${OPTIONS} -v ${SRC_PATH}:/concert-sample-src -v ${DATA_DIR}:/toolkit-data ${CONCERT_TOOLKIT_IMAGE} bash -c "image-scan --images ${IMAGE_NAME}:${IMAGE_TAG}"'
+                  } catch (err) {
+                    sh "echo 'Error while image scan but SBOM is generated ... so continue'"
+                  }
+
+                  /* memorize sbom serial number for Build SBOM */
+                  env.IMAGESCAN_SERIALNUMBER = sh (
+                     script: "cat \"${DATA_DIR}/${IMAGESCAN_FILENAME}\" | ${JQ_COMMAND} .serialNumber | tr -d '\"'",
+                     returnStdout: true
+                  ).trim()
+
+                  sh "echo IMAGESCAN_SERIALNUMBER: ${IMAGESCAN_SERIALNUMBER}"
+                  sh "cp ${DATA_DIR}/${IMAGESCAN_FILENAME} ${DATA_DIR}/${IMAGESCAN_FILENAME2}"
+
+              }
+          }
+        }           
+                
+        stage('Generate Build SBOM') {
+
+            steps{
+              script{
+                                    
+                  /* Get infos from current build of image and update environment variables */
+                  env.REPO_COMMIT_SHA=sh(
+                    script: 'git rev-parse HEAD',
+                    returnStdout: true
+                  ).trim()
+                  env.REPO_BRANCH=sh(script: 'git rev-parse --abbrev-ref HEAD',
+                    returnStdout: true
+                  ).trim()
+                  env.IMAGE_DIGEST=sh(
+                      script: "${CONTAINER_COMMAND} inspect --format='{{index .RepoDigests 0}}' \${IMAGE_NAME}:\${IMAGE_TAG} | awk -F@ '{print \$2}'",
+                    returnStdout: true
+                  ).trim()
+
+                  /* Generate Build Config file */
+                  generate_build_sbom_values()
+
+                  /* Generate Build SBOM */
+                  sh '${CONTAINER_COMMAND} run ${OPTIONS} -v ${DATA_DIR}:/toolkit-data ${CONCERT_TOOLKIT_IMAGE} bash -c "build-sbom --build-config /toolkit-data/${CONCERT_DEF_BUILD_CONFIG_FILE}"'
+
+              }
+          }
+        }         
+
+        stage('Generate CVE SBOM (Trivy)') {
+
+            steps{
+              script{
+
+
+                  /* generate CVE SBOM */
+                  sh "${CONTAINER_COMMAND} run -v ${DATA_DIR}:/toolkit-data docker.io/aquasec/trivy --format cyclonedx --scanners  vuln --severity LOW -o /toolkit-data/${TRIVY_IMG_CVE_FILENAME} image $IMAGE_NAME:$IMAGE_TAG"
+
+
+              }
+          }
+        }  
+  
+        stage('Generate DEPLOY SBOM (CD pipeline)') {
+
+            steps{
+              script{
+
+                  generate_deploy_sbom_values()
+
+                  /* generate APP SBOM */
+                  sh '${CONTAINER_COMMAND} run ${OPTIONS} -v ${DATA_DIR}:/toolkit-data ${CONCERT_TOOLKIT_IMAGE} bash -c "deploy-sbom --deploy-config /toolkit-data/${CONCERT_DEF_DEPLOY_CONFIG_FILE}"'
+                  
+              }
+          }
+       }
+
+        stage('Generate CERTIFICATE SBOM (CD pipeline)') {
+
+            steps{
+              script{
+
+                  generate_certificate_sbom_values()
+
+                  /* generate APP SBOM */
+                  sh '${CONTAINER_COMMAND} run ${OPTIONS} -v ${DATA_DIR}:/app/sample -v ${DATA_DIR}:/toolkit-data  ${CONCERT_TOOLKIT_IMAGE} bash -c "cert-inventory --cert-config  /app/sample/${CONCERT_DEF_CERTIF_CONFIG_FILE}"'
+                  
+                  /* TODO: PATCH REF issue and Date issue */
+
+              }
+          }
+       } 
+
+      // stage('Upload SBOMs') {
+
+      //     steps{
+      //       script{
+
+      //         /* Application SBOM */
+      //         sh 'curl -k -X "POST" -H "accept: application/json" -H "InstanceID: ${CONCERT_INSTANCE_ID}" -H "Authorization: C_API_KEY ${CONCERT_PASSWORD}" -H "Content-Type: multipart/form-data" -F "data_type=application_sbom" -F "filename=@${DATA_DIR}/${APP_1_FILENAME}" "https://${CONCERT_HOST}:${CONCERT_PORT}/ingestion/api/v1/upload_files"'
+      //         sh 'curl -k -X "POST" -H "accept: application/json" -H "InstanceID: ${CONCERT_INSTANCE_ID}" -H "Authorization: C_API_KEY ${CONCERT_PASSWORD}" -H "Content-Type: multipart/form-data" -F "data_type=application_sbom" -F "filename=@${DATA_DIR}/${APP_2_FILENAME}" "https://${CONCERT_HOST}:${CONCERT_PORT}/ingestion/api/v1/upload_files"'              
+
+      //         /* Build SBOM */
+      //         sh 'curl -k -X "POST" -H "accept: application/json" -H "InstanceID: ${CONCERT_INSTANCE_ID}" -H "Authorization: C_API_KEY ${CONCERT_PASSWORD}" -H "Content-Type: multipart/form-data" -F "data_type=application_sbom" -F "filename=@${DATA_DIR}/${BUILD_FILENAME}" "https://${CONCERT_HOST}:${CONCERT_PORT}/ingestion/api/v1/upload_files"'      
+
+      //         /* Deploy SBOM */
+      //         sh 'curl -k -X "POST" -H "accept: application/json" -H "InstanceID: ${CONCERT_INSTANCE_ID}" -H "Authorization: C_API_KEY ${CONCERT_PASSWORD}" -H "Content-Type: multipart/form-data" -F "data_type=application_sbom" -F "filename=@${DATA_DIR}/${DEPLOY_FILENAME}" "https://${CONCERT_HOST}:${CONCERT_PORT}/ingestion/api/v1/upload_files"' 
+
+      //         /* Code Scan SBOM */
+      //         sh 'curl -k -X "POST" -H "accept: application/json" -H "InstanceID: ${CONCERT_INSTANCE_ID}" -H "Authorization: C_API_KEY ${CONCERT_PASSWORD}" -H "Content-Type: multipart/form-data" -F "data_type=package_sbom" -F "filename=@${DATA_DIR}/${CODESCAN_FILENAME}" "https://${CONCERT_HOST}:${CONCERT_PORT}/ingestion/api/v1/upload_files"'
+
+      //         /* Image Scan SBOM */
+      //         sh 'curl -k -X "POST" -H "accept: application/json" -H "InstanceID: ${CONCERT_INSTANCE_ID}" -H "Authorization: C_API_KEY ${CONCERT_PASSWORD}" -H "Content-Type: multipart/form-data" -F "data_type=package_sbom" -F "filename=@${DATA_DIR}/${IMAGESCAN_FILENAME2}" "https://${CONCERT_HOST}:${CONCERT_PORT}/ingestion/api/v1/upload_files"'
+
+      //         /* CVEs */
+      //         sh 'curl -k -X "POST" -H "accept: application/json" -H "InstanceID: ${CONCERT_INSTANCE_ID}" -H "Authorization: C_API_KEY ${CONCERT_PASSWORD}" -H "Content-Type: multipart/form-data" -F "data_type=image_scan" -F "filename=@${DATA_DIR}/${TRIVY_IMG_CVE_FILENAME}" -F "metadata={\\"scanner_name\\": \\"trivy\\"}" "https://${CONCERT_HOST}:${CONCERT_PORT}/ingestion/api/v1/upload_files"'
+
+      //         /* Certificates */
+      //         sh 'curl -k -X "POST" -H "accept: application/json" -H "InstanceID: ${CONCERT_INSTANCE_ID}" -H "Authorization: C_API_KEY ${CONCERT_PASSWORD}" -H "Content-Type: multipart/form-data" -F "data_type=certificate" -F "filename=@${DATA_DIR}/${CERTIF_FILENAME}" "https://${CONCERT_HOST}:${CONCERT_PORT}/ingestion/api/v1/upload_files"'
+
+      //       }
+      //   }
+      // }                              
+    }
+}
+
+def generate_app_1_sbom_values()
+{
+    sh '''
+    cat << EOF | ${ENVSUBST_COMMAND} > ${DATA_DIR}/${CONCERT_DEF_APP_1_CONFIG_FILE}
+    spec_version: "${CONCERT_SPEC_VERSION}"
+    concert:
+      application:
+        output_file: "${APP_1_FILENAME}"
+        app_name: "${APP_NAME_1}"
+        version: "${APP_VERSION}"
+        business:
+          name: "${BUSINESS_NAME}"
+          units:
+          - name: "${BUSINESS_UNIT}"
+            email: "${BUSINESS_EMAIL}"
+            phone: "${BUSINESS_PHONE}"
+        properties:
+          application_criticality: "${APP_CRITICALITY}"
+        components:
+        - component_name: "${COMPONENT_NAME}"
+          version: "${COMPONENT_VERSION}"        
+          repositories:
+          - name: "${REPO_NAME}"
+            url: "${REPO_URL}"
+            branch: "${COMPONENT_SOURCECODE_REPO_BRANCH}"
+            commit_sha: "${COMPONENT_SOURCECODE_REPO_COMMIT_SHA}"            
+          image:
+            name: "${IMAGE_NAME}"
+        environment_targets:
+        - name: "${ENV_TARGET}"
+        services:
+        - name: "${ACCESS_POINT_NAME}"
+          type: "app_end_point"
+          endpoints:
+          - "${COMPONENT_ENDPOINT}"
+          properties:
+            network_exposure: "${COMPONENT_ENDPOINT_EXPOSURE}"
+        reliant_by:
+        - "${COMPONENT_NAME}"
+    '''
+}
+
+def generate_app_2_sbom_values()
+{
+    sh '''
+    cat << EOF | ${ENVSUBST_COMMAND} > ${DATA_DIR}/${CONCERT_DEF_APP_2_CONFIG_FILE}
+    spec_version: "${CONCERT_SPEC_VERSION}"
+    concert:
+      application:
+        output_file: "${APP_2_FILENAME}"
+        app_name: "${APP_NAME_2}"
+        version: "${APP_VERSION}"
+        business:
+          name: "${BUSINESS_NAME}"
+          units:
+          - name: "${BUSINESS_UNIT}"
+            email: "${BUSINESS_EMAIL}"
+            phone: "${BUSINESS_PHONE}"
+        properties:
+          application_criticality: "${APP_CRITICALITY}"
+        components:
+        - component_name: "${COMPONENT_NAME}"
+          version: "${COMPONENT_VERSION}"        
+          repositories:
+          - name: "${REPO_NAME}"
+            url: "${REPO_URL}"
+            branch: "${COMPONENT_SOURCECODE_REPO_BRANCH}"
+            commit_sha: "${COMPONENT_SOURCECODE_REPO_COMMIT_SHA}"            
+          image:
+            name: "${IMAGE_NAME}"
+        environment_targets:
+        - name: "${ENV_TARGET}"
+        services:
+        - name: "${ACCESS_POINT_NAME}"
+          type: "app_end_point"
+          endpoints:
+          - "${COMPONENT_ENDPOINT}"
+          properties:
+            network_exposure: "${COMPONENT_ENDPOINT_EXPOSURE}"
+        reliant_by:
+        - "${COMPONENT_NAME}"
+    '''
+}
+
+def generate_build_sbom_values()
+{
+    sh '''
+    cat << EOF | ${ENVSUBST_COMMAND} > ${DATA_DIR}/${CONCERT_DEF_BUILD_CONFIG_FILE}
+    spec_version: "${CONCERT_SPEC_VERSION}"    
+    concert:
+      builds:
+      - component_name: "${COMPONENT_NAME}"
+        output_file: "${BUILD_FILENAME}" # optional
+        number: "${BUILD_NUMBER}"
+        version: "${APP_VERSION}"
+        repository:
+          name: "${REPO_NAME}"
+          url: "${REPO_URL}"
+          branch: "${REPO_BRANCH}"
+          commit_sha: "${REPO_COMMIT_SHA}"
+          cyclonedx_bom_link:
+            file: "/toolkit-data/${CODESCAN_FILENAME}"
+            data:
+              serial_number: "${CODESCAN_SERIALNUMBER}"
+              version: "1"          
+        image:
+          name: "${IMAGE_NAME}"
+          tag: "${IMAGE_TAG}"
+          digest: "${IMAGE_DIGEST}"
+          cyclonedx_bom_link:
+            file: "/toolkit-data/${IMAGESCAN_FILENAME}"
+            data:
+              serial_number: "${IMAGESCAN_SERIALNUMBER}"
+              version: "1"          
+    '''
+}
+
+def generate_deploy_sbom_values()
+{
+    sh '''
+    cat << EOF | ${ENVSUBST_COMMAND} > ${DATA_DIR}/${CONCERT_DEF_DEPLOY_CONFIG_FILE}
+    spec_version: "${CONCERT_SPEC_VERSION}"    
+    concert:
+      deployments:
+      - output_file: "${DEPLOY_FILENAME}"
+        metadata:
+          component_name: "${COMPONENT_NAME}"
+          number: "${BUILD_NUMBER}"
+          version: "${APP_VERSION}"
+        environment_target: "${ENV_TARGET}"
+        change_request_url: "${CHANGE_REQUEST_URL}"
+        repositories:
+        - name: "${DEPLOYMENT_REPO_NAME}"
+          url: "${DEPLOYMENT_REPO_URL}"
+          branch: "${DEPLOYMENT_REPO_BRANCH}"
+          commit_sha: "${REPO_COMMIT_SHA}"        
+        services:
+        - type: "app_access_point"
+          name: "${ACCESS_POINT_NAME}"
+          properties: 
+            base_url: "${APP_URL}"          
+        runtime:
+        - name: "${RUNTIME_1_NAME}"
+          type: "kubernetes"
+          depends_on: 
+          - "${ACCESS_POINT_NAME}"
+          properties:
+            platform: "${K8_PLATFORM}"
+            cluster_platform: "${ENV_PLATFORM}"
+            cluster_id: "${CLUSTER_ID}"
+            cluster_region: "${CLUSTER_REGION}"
+            cluster_name: "${CLUSTER_NAME}"
+          api-server: "${CLUSTER_API_SERVER}"
+          namespaces:
+          - name: "${CLUSTER_NAMESPACE}"
+            images:
+            - name: "${IMAGE_NAME}"
+              tag: "${IMAGE_TAG}"
+    '''
+}
+
+def generate_certificate_sbom_values()
+{
+    sh '''
+    cat << EOF | ${ENVSUBST_COMMAND} > ${DATA_DIR}/${CONCERT_DEF_CERTIF_CONFIG_FILE}
+    spec_version: "1.0.2"
+    concert:
+      output_file: "$CERTIF_FILENAME"
+      certificates:
+      - server: "${APP_URL}"
+        access_points:
+        - name: ${ACCESS_POINT_NAME}
+          is_public: true
+          url: ${APP_URL}
+        environment_targets:
+        - name: "${CLUSTER_NAME}"
+    '''
+}

@@ -1,0 +1,79 @@
+---
+kind: Namespace
+apiVersion: v1
+metadata:
+  name: hca-genai-apps
+  labels:
+    name: hca-genai-apps
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: summarization-svc-config
+  namespace: hca-genai-apps
+data:
+  WATSONX_URL: "https://eu-de.ml.cloud.ibm.com"
+  PROJECT_ID: "0a9cc230-1881-4ee1-a9f0-251db933228b"
+  IAM_API_KEY: "BIZxv-XvSnEi3JH1jpSHQ2vfWfl8KhSxKiz3apCIoAYb"
+  WATSONX_MODEL_NAME: "ibm/granite-13b-chat-v2"
+  APP_NAME: "summarization-svc"
+  #AUTOWRAPT_BOOTSTRAP: instana
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: summarization-svc-deployment
+  namespace: hca-genai-apps
+spec:
+  selector:
+    matchLabels:
+      app: summarization-svc-deployment
+  replicas: 1
+  template:
+    metadata:
+      labels:
+        app: summarization-svc-deployment
+    spec:
+      containers:
+      - name: summarization-svc
+        image: quay.io/tncibmniceteam/genai-summarize-svc:1.0      
+        envFrom:
+          - configMapRef:
+              name: summarization-svc-config
+        ports:
+        - containerPort: 8090
+          name: app-port
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: summarization-svc-service
+  namespace: hca-genai-apps
+spec:
+  ports:
+  - port: 30090
+    nodePort: 31900
+    protocol: TCP
+    name: tcp
+    targetPort: app-port
+  selector:
+    app: summarization-svc-deployment
+  type: NodePort
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  labels:
+    app: summarization-svc-route
+  name: summarization-svc-route
+  namespace: hca-genai-apps
+spec:
+  port:
+    targetPort: tcp
+  to:
+    kind: Service
+    name: summarization-svc-service
+    weight: 100
+  tls:
+    termination: passthrough
+    insecureEdgeTerminationPolicy: None
